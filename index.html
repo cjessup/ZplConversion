@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZPL Converter</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .rule-row.dragging { opacity: 0.5; }
+    .rule-row.drag-over { outline: 2px dashed #3b82f6; outline-offset: 2px; }
+    .drag-handle { cursor: grab; }
+    .drag-handle:active { cursor: grabbing; }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-800 antialiased">
+  <div class="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+
+    <!-- Header -->
+    <header class="mb-8 text-center">
+      <h1 class="text-3xl font-bold tracking-tight text-slate-900">ZPL Converter</h1>
+      <p class="mt-1 text-sm text-slate-500">Standard + Custom Rules</p>
+    </header>
+
+    <!-- Standard conversions help -->
+    <details class="mb-6 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <summary class="cursor-pointer select-none text-sm font-medium text-slate-700 hover:text-blue-600">
+        What the standard conversions do
+      </summary>
+      <ul class="mt-3 space-y-2 text-sm text-slate-600">
+        <li><span class="font-medium text-slate-700">1.</span> Strip leading DLE control character (<code class="rounded bg-slate-100 px-1 text-xs">\x10</code>) from the start of the string.</li>
+        <li><span class="font-medium text-slate-700">2.</span> Replace <code class="rounded bg-slate-100 px-1 text-xs">^MNW\n^MTD</code> with <code class="rounded bg-slate-100 px-1 text-xs">^MNM,0^MTD</code>.</li>
+        <li><span class="font-medium text-slate-700">3.</span> Replace <code class="rounded bg-slate-100 px-1 text-xs">^XA\n^MMT</code> with <code class="rounded bg-slate-100 px-1 text-xs">^XA^POI^MMT</code>.</li>
+        <li><span class="font-medium text-slate-700">4.</span> Apply your custom find &amp; replace rules (in list order).</li>
+        <li><span class="font-medium text-slate-700">5.</span> Remove all line breaks so the output is a single continuous line.</li>
+      </ul>
+    </details>
+
+    <!-- Custom Conversion Rules -->
+    <section class="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+      <div class="mb-3 flex items-center justify-between">
+        <h2 class="text-base font-semibold text-slate-900">Custom Conversion Rules</h2>
+        <button
+          id="addRuleBtn"
+          type="button"
+          class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 active:bg-slate-100"
+        >
+          + Add Rule
+        </button>
+      </div>
+      <p class="mb-4 text-xs text-slate-500">Rules run after standard conversions, in the order shown. Drag rows to reorder.</p>
+      <div id="rulesList" class="space-y-2"></div>
+      <p id="noRulesMsg" class="py-4 text-center text-sm text-slate-400">No custom rules yet. Click "Add Rule" to create one.</p>
+    </section>
+
+    <!-- Input -->
+    <div class="mb-4">
+      <div class="mb-1.5 flex items-baseline justify-between">
+        <label for="inputZpl" class="text-sm font-semibold text-slate-900">Input ZPL</label>
+        <span id="inputCount" class="text-xs text-slate-400">0 chars</span>
+      </div>
+      <textarea
+        id="inputZpl"
+        rows="8"
+        placeholder="Paste your raw ZPL string here..."
+        class="w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm leading-relaxed text-slate-800 shadow-sm transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+      ></textarea>
+    </div>
+
+    <!-- Convert button -->
+    <div class="mb-6 flex items-center gap-3">
+      <button
+        id="convertBtn"
+        type="button"
+        class="rounded-lg bg-blue-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 active:bg-blue-800"
+      >
+        Convert
+      </button>
+      <label class="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+        <input id="liveMode" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+        Live convert
+      </label>
+    </div>
+
+    <!-- Output -->
+    <div class="mb-8">
+      <div class="mb-1.5 flex items-baseline justify-between">
+        <label for="outputZpl" class="text-sm font-semibold text-slate-900">Output ZPL</label>
+        <span id="outputCount" class="text-xs text-slate-400">0 chars</span>
+      </div>
+      <textarea
+        id="outputZpl"
+        rows="8"
+        readonly
+        class="w-full resize-y rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm leading-relaxed text-slate-700 shadow-inner focus:outline-none"
+      ></textarea>
+      <div class="mt-2 flex justify-end">
+        <button
+          id="copyBtn"
+          type="button"
+          class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 active:bg-slate-100"
+        >
+          Copy to Clipboard
+        </button>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-200 pt-4 text-center text-xs text-slate-400">
+      Standard conversions always run first, then your custom rules.
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const rulesList = document.getElementById('rulesList');
+      const noRulesMsg = document.getElementById('noRulesMsg');
+      const inputZpl = document.getElementById('inputZpl');
+      const outputZpl = document.getElementById('outputZpl');
+      const inputCount = document.getElementById('inputCount');
+      const outputCount = document.getElementById('outputCount');
+      const convertBtn = document.getElementById('convertBtn');
+      const copyBtn = document.getElementById('copyBtn');
+      const addRuleBtn = document.getElementById('addRuleBtn');
+      const liveMode = document.getElementById('liveMode');
+
+      let rules = [];
+      let ruleIdCounter = 0;
+      let dragSrcId = null;
+      let convertTimer = null;
+
+      function escapeHtml(str) {
+        return str
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function formatCount(n) {
+        return n.toLocaleString() + ' char' + (n === 1 ? '' : 's');
+      }
+
+      function updateInputCount() {
+        inputCount.textContent = formatCount(inputZpl.value.length);
+      }
+
+      function updateOutputCount() {
+        outputCount.textContent = formatCount(outputZpl.value.length);
+      }
+
+      function replaceAll(str, find, replace) {
+        if (!find) return str;
+        let result = '';
+        let pos = 0;
+        let idx;
+        while ((idx = str.indexOf(find, pos)) !== -1) {
+          result += str.slice(pos, idx) + replace;
+          pos = idx + find.length;
+        }
+        return result + str.slice(pos);
+      }
+
+      function convertZpl(input) {
+        let result = input;
+
+        // 1. Remove leading \x10 (DLE) from the very start
+        if (result.length > 0 && result.charCodeAt(0) === 0x10) {
+          result = result.slice(1);
+        }
+
+        // 2. Replace ^MNW\n^MTD with ^MNM,0^MTD
+        result = replaceAll(result, '^MNW\n^MTD', '^MNM,0^MTD');
+
+        // 3. Replace ^XA\n^MMT with ^XA^POI^MMT
+        result = replaceAll(result, '^XA\n^MMT', '^XA^POI^MMT');
+
+        // 4. Apply user-defined rules in list order
+        for (const rule of rules) {
+          if (rule.find) {
+            result = replaceAll(result, rule.find, rule.replace);
+          }
+        }
+
+        // 5. Remove all \r and \n
+        result = result.replace(/[\r\n]/g, '');
+
+        return result;
+      }
+
+      function runConvert() {
+        const output = convertZpl(inputZpl.value);
+        outputZpl.value = output;
+        updateOutputCount();
+      }
+
+      function scheduleConvert() {
+        if (!liveMode.checked) return;
+        clearTimeout(convertTimer);
+        convertTimer = setTimeout(runConvert, 150);
+      }
+
+      function syncRulesFromDOM() {
+        const rows = rulesList.querySelectorAll('.rule-row');
+        const newRules = [];
+        rows.forEach((row) => {
+          const id = Number(row.dataset.id);
+          const findInput = row.querySelector('.rule-find');
+          const replaceInput = row.querySelector('.rule-replace');
+          newRules.push({
+            id,
+            find: findInput.value,
+            replace: replaceInput.value
+          });
+        });
+        rules = newRules;
+      }
+
+      function renderRules() {
+        rulesList.innerHTML = '';
+        noRulesMsg.classList.toggle('hidden', rules.length > 0);
+
+        rules.forEach((rule, index) => {
+          const row = document.createElement('div');
+          row.className = 'rule-row flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2';
+          row.dataset.id = rule.id;
+          row.draggable = true;
+
+          row.innerHTML = `
+            <button type="button" class="drag-handle shrink-0 rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600" title="Drag to reorder" aria-label="Drag to reorder">
+              <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20"><path d="M7 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+            </button>
+            <span class="shrink-0 text-xs font-medium text-slate-400 w-5 text-center">${index + 1}</span>
+            <input type="text" class="rule-find min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30" placeholder="Find" value="${escapeHtml(rule.find)}">
+            <span class="shrink-0 text-xs text-slate-400">→</span>
+            <input type="text" class="rule-replace min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30" placeholder="Replace with" value="${escapeHtml(rule.replace)}">
+            <button type="button" class="rule-delete shrink-0 rounded p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600" title="Delete rule" aria-label="Delete rule">
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          `;
+
+          const findInput = row.querySelector('.rule-find');
+          const replaceInput = row.querySelector('.rule-replace');
+          const deleteBtn = row.querySelector('.rule-delete');
+          const dragHandle = row.querySelector('.drag-handle');
+
+          findInput.addEventListener('input', () => {
+            rule.find = findInput.value;
+            scheduleConvert();
+          });
+          replaceInput.addEventListener('input', () => {
+            rule.replace = replaceInput.value;
+            scheduleConvert();
+          });
+          deleteBtn.addEventListener('click', () => {
+            rules = rules.filter((r) => r.id !== rule.id);
+            renderRules();
+            scheduleConvert();
+          });
+
+          dragHandle.addEventListener('mousedown', (e) => e.stopPropagation());
+
+          row.addEventListener('dragstart', (e) => {
+            dragSrcId = rule.id;
+            row.classList.add('dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', String(rule.id));
+          });
+          row.addEventListener('dragend', () => {
+            row.classList.remove('dragging');
+            rulesList.querySelectorAll('.rule-row').forEach((r) => r.classList.remove('drag-over'));
+            dragSrcId = null;
+          });
+          row.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dragSrcId !== rule.id) row.classList.add('drag-over');
+          });
+          row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+          row.addEventListener('drop', (e) => {
+            e.preventDefault();
+            row.classList.remove('drag-over');
+            const srcId = Number(e.dataTransfer.getData('text/plain'));
+            if (srcId === rule.id) return;
+            const srcIdx = rules.findIndex((r) => r.id === srcId);
+            const destIdx = rules.findIndex((r) => r.id === rule.id);
+            if (srcIdx === -1 || destIdx === -1) return;
+            const [moved] = rules.splice(srcIdx, 1);
+            rules.splice(destIdx, 0, moved);
+            renderRules();
+            scheduleConvert();
+          });
+
+          rulesList.appendChild(row);
+        });
+      }
+
+      addRuleBtn.addEventListener('click', () => {
+        rules.push({ id: ++ruleIdCounter, find: '', replace: '' });
+        renderRules();
+        const lastRow = rulesList.lastElementChild;
+        if (lastRow) lastRow.querySelector('.rule-find').focus();
+      });
+
+      convertBtn.addEventListener('click', runConvert);
+
+      inputZpl.addEventListener('input', () => {
+        updateInputCount();
+        scheduleConvert();
+      });
+
+      liveMode.addEventListener('change', () => {
+        if (liveMode.checked) runConvert();
+      });
+
+      copyBtn.addEventListener('click', async () => {
+        const text = outputZpl.value;
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          const original = copyBtn.textContent;
+          copyBtn.textContent = 'Copied!';
+          copyBtn.classList.add('border-green-400', 'text-green-700');
+          setTimeout(() => {
+            copyBtn.textContent = original;
+            copyBtn.classList.remove('border-green-400', 'text-green-700');
+          }, 1500);
+        } catch {
+          outputZpl.select();
+          document.execCommand('copy');
+        }
+      });
+
+      updateInputCount();
+      updateOutputCount();
+    })();
+  </script>
+</body>
+</html>
